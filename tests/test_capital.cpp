@@ -495,7 +495,8 @@ TEST(capital_wrong_argument_types_are_invalid_params) {
 
 TEST(capital_net_worth) {
     Env e;
-    json body = net_worth_fields("1000", "90000", "91000", "500", "200", "91300");
+    // wallet-report отдаёт with_debts_eq без активов (1000 + 500 − 200); MCP пересчитывает с активами
+    json body = net_worth_fields("1000", "90000", "91000", "500", "200", "1300");
     body["accounts"] = json::array();
     e.reports.set("/api/reports/balance", body);
     json r = e.ok("net_worth", json::object());
@@ -534,10 +535,10 @@ TEST(capital_net_worth_old_report) {
 }
 
 static json series_body() {
-    json b1 = net_worth_fields("1000", "90000", "91000", "500", "200", "91300");
+    json b1 = net_worth_fields("1000", "90000", "91000", "500", "200", "1300");
     b1["bucket_start"] = "2026-01-01";
     b1["bucket_end"] = "2026-01-31";
-    json b2 = net_worth_fields("1200", "90000", "91200", "500", "100", "91600");
+    json b2 = net_worth_fields("1200", "90000", "91200", "500", "100", "1600");
     b2["bucket_start"] = "2026-02-01";
     b2["bucket_end"] = "2026-02-28";
     return {{"buckets", {b1, b2}}, {"eq_currency_uuid", "c-RUB"}};

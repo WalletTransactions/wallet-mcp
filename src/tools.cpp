@@ -237,7 +237,8 @@ json build_registry() {
         "Долги и займы по контрагентам: остаток на конец периода balance_to (direction: owed_to_me — мне должны, "
         "i_owe — я должен, settled — закрыт), срок возврата due_date, движение за период inflow и outflow. "
         "receivable_eq — сколько мне должны, payable_eq — сколько должен я, balance_eq — разница. counterparty — "
-        "только один контрагент; закрытые долги без движения скрыты, include_zero показывает их." +
+        "только один контрагент; закрытые долги без движения скрыты, include_zero показывает их. Только долги: "
+        "общий итог «сколько я стою с долгами» — в net_worth." +
             std::string(kPeriodDefault),
         {{"from", date_prop("Начало периода, ГГГГ-ММ-ДД (для движения inflow и outflow)")},
          {"to", date_prop("Конец периода (дата остатка), ГГГГ-ММ-ДД, включительно")},
@@ -250,9 +251,10 @@ json build_registry() {
                          {{"include_archived", {{"type", "boolean"}, {"description", "true — и архивные"}}}}));
     tools.push_back(tool(
         "net_worth",
-        "Сколько всего: на конец дня date (по умолчанию сегодня) liquid — ликвидные кошельки, assets — активы, "
-        "net_worth — ликвидные плюс активы (без долгов), receivable — мне должны, payable — я должен, with_debts "
-        "— итого с долгами. Всё в валюте currency, посчитано сервером.",
+        "Сколько я стою: капитал, «мои деньги», «сколько у меня всего», «сколько я стою с долгами». На конец дня "
+        "date (по умолчанию сегодня) liquid — ликвидные кошельки, assets — активы, net_worth — ликвидные плюс "
+        "активы (без долгов), receivable — мне должны, payable — я должен, with_debts — итого с активами и "
+        "долгами (net_worth плюс receivable минус payable). Всё в валюте currency, посчитано сервером.",
         {{"date", date_prop("День, ГГГГ-ММ-ДД: итоги на его конец")}, {"currency", currency_prop()}}));
     tools.push_back(tool(
         "net_worth_history",
@@ -995,8 +997,9 @@ ojson list_debts(Call& c, const json& args, const Context& ctx) {
 }
 
 constexpr const char* kNetWorthHint =
-    "net_worth — ликвидные кошельки плюс активы, долги в него не входят; with_debts — то же с долгами "
-    "(плюс receivable, минус payable).";
+    "net_worth — ликвидные кошельки плюс активы, долги в него не входят; with_debts — то же с долгами: "
+    "net_worth плюс receivable (мне должны) минус payable (я должен). with_debts — ответ на «сколько я стою "
+    "с долгами».";
 
 // Итоги капитала одного ответа /balance или бакета /balance-series.
 // nullopt — нет обязательных полей (старый wallet-report без capital-assets
@@ -1014,7 +1017,14 @@ void put_net_worth(ojson& out, const json& r, int precision) {
     out["net_worth"] = amount(r["net_worth_eq"], precision);
     out["receivable"] = amount(r["receivable_eq"], precision);
     out["payable"] = amount(r["payable_eq"], precision);
-    out["with_debts"] = amount(r["with_debts_eq"], precision);
+    // with_debts_eq из wallet-report — ликвидные плюс долги, без активов. Для
+    // «сколько я стою с долгами» нужен капитал с активами: net_worth плюс
+    // receivable минус payable, считаем из полей этого же ответа.
+    const auto nw = decimal::parse(r["net_worth_eq"].get<std::string>());
+    const auto recv = decimal::parse(r["receivable_eq"].get<std::string>());
+    const auto pay = decimal::parse(r["payable_eq"].get<std::string>());
+    if (!nw || !recv || !pay) throw ReportsDown();
+    out["with_debts"] = decimal::format(decimal::sub(decimal::add(*nw, *recv), *pay), precision);
     out["incomplete"] = r.value("incomplete", false);
     out["assets_incomplete"] = r.value("capital_incomplete", false);
     out["debts_incomplete"] = r.value("debts_incomplete", false);

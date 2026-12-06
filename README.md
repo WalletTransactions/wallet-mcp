@@ -133,7 +133,9 @@ HTTP `200`: `-32700` (не JSON), `-32600` (не JSON-RPC 2.0, батч), `-3260
   отдаёт, их остатки — в `list_debts`. `total` у `list_wallets`/`balance` —
   только ликвидные кошельки (`total_scope`), всё вместе даёт `net_worth`:
   `net_worth` — ликвидные плюс активы с `include_in_net_worth` (без долгов),
-  `with_debts` — ещё и долги (`receivable` минус `payable`). `list_assets` и
+  `with_debts` — ещё и долги: `net_worth + receivable − payable`, считается в
+  MCP (`with_debts_eq` wallet-report — это ликвидные плюс долги, без активов).
+  `list_assets` и
   `list_debts` без `to` берут сегодня (`MCP_TZ`), без `from` — 1 января года
   `to`. `list_debts`: `direction` — `owed_to_me` (остаток больше нуля, должны
   мне), `i_owe` или `settled`; закрытые долги без движения за период скрыты,
