@@ -28,8 +28,9 @@ Extras parse_extras(const nlohmann::json& body) {
     Extras out;
     if (!body.is_object() || !body.contains("accounts") || !body["accounts"].is_array()) return out;
     for (const auto& a : body["accounts"]) {
-        if (!a.is_object() || a.value("kind", "") != "wallet" || a.value("is_archived", false)) continue;
+        if (!a.is_object() || a.value("kind", "") != "wallet") continue;
         if (!a.contains("uuid") || !a["uuid"].is_string()) continue;
+        const bool archived = a.value("is_archived", false);
         const std::string uuid = a["uuid"].get<std::string>();
         std::string name = a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>() : "";
         if (a.contains("counterparty_uuid") && a["counterparty_uuid"].is_string() &&
@@ -39,6 +40,7 @@ Extras parse_extras(const nlohmann::json& body) {
                 {uuid, std::move(name), a["counterparty_uuid"].get<std::string>(), std::move(iso)});
             continue;
         }
+        if (archived) continue; // архивные активы не нужны, архивные долговые — выше
         if (a.contains("asset_type") && a["asset_type"].is_number_integer()) {
             out.asset_type[uuid] = a["asset_type"].get<int>();
         }
