@@ -125,11 +125,11 @@ TEST(mcp_instructions_text) {
     CHECK(nov.find("2026-09-01") == std::string::npos);
 }
 
-TEST(mcp_tools_list_has_exactly_eight_read_tools) {
+TEST(mcp_tools_list_has_exactly_thirteen_read_tools) {
     json j = call(R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})");
     const json& list = j["result"]["tools"];
     REQUIRE(list.is_array());
-    CHECK_EQ(list.size(), 8u);
+    CHECK_EQ(list.size(), 13u);
     std::vector<std::string> names;
     for (const auto& t : list) {
         names.push_back(t["name"]);
@@ -142,7 +142,33 @@ TEST(mcp_tools_list_has_exactly_eight_read_tools) {
     }
     CHECK((names == std::vector<std::string>{"ledger_overview", "list_wallets", "list_categories",
                                              "spending_by_category", "spending_by_category_by_month",
-                                             "income_expense_by_month", "balance", "search_operations"}));
+                                             "income_expense_by_month", "balance", "search_operations",
+                                             "list_assets", "list_debts", "list_counterparties", "net_worth",
+                                             "net_worth_history"}));
+}
+
+// Спека capital-and-debts: инструменты капитала и долгов — только чтение,
+// описания короткие (окно маленькой модели), у списка кошельков честная
+// подсказка про область итога.
+TEST(mcp_capital_tool_descriptions) {
+    json j = call(R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})");
+    int checked = 0;
+    for (const auto& t : j["result"]["tools"]) {
+        const std::string name = t["name"];
+        const std::string d = t["description"];
+        if (name == "list_wallets" || name == "balance") {
+            CHECK(d.find("net_worth") != std::string::npos);
+            ++checked;
+        } else if (name == "list_assets" || name == "list_debts" || name == "net_worth") {
+            CHECK(d.size() < 900u);
+            ++checked;
+        } else if (name == "search_operations") {
+            CHECK(d.find("counterparty") != std::string::npos);
+            CHECK(d.find("debt") != std::string::npos);
+            ++checked;
+        }
+    }
+    CHECK_EQ(checked, 6);
 }
 
 TEST(mcp_tool_descriptions_start_with_period_hint) {
@@ -156,14 +182,15 @@ TEST(mcp_tool_descriptions_start_with_period_hint) {
         if (name == "ledger_overview") {
             CHECK(d.rfind(overview_first, 0) == 0);
         } else if (name == "spending_by_category" || name == "spending_by_category_by_month" ||
-                   name == "income_expense_by_month" || name == "search_operations") {
+                   name == "income_expense_by_month" || name == "search_operations" ||
+                   name == "net_worth_history") {
             CHECK(d.rfind(period_first, 0) == 0);
             ++with_period;
         } else {
             CHECK(d.find(period_first) == std::string::npos);
         }
     }
-    CHECK_EQ(with_period, 4);
+    CHECK_EQ(with_period, 5);
 }
 
 TEST(mcp_spending_descriptions_mention_similar) {

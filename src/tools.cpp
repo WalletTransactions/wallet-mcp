@@ -94,8 +94,10 @@ json build_registry() {
                              "default_currency. Бери период из data_period и не спрашивай его у пользователя.",
                          json::object()));
     tools.push_back(tool("list_wallets",
-                         "Кошельки пользователя (без архивных): имя, валюта и баланс на конец сегодняшнего дня в "
-                         "валюте кошелька, и общий итог total в валюте currency (посчитан сервером).",
+                         "Кошельки пользователя (без архивных и долговых): имя, валюта, баланс на конец сегодняшнего дня "
+                         "в валюте кошелька и type — liquid или asset (актив: квартира, авто). Итог total (посчитан "
+                         "сервером) — только ликвидные кошельки, он не равен сумме всех показанных; активы — "
+                         "list_assets, долги — list_debts, всё вместе — net_worth.",
                          {{"currency", currency_prop()}}));
     tools.push_back(tool("list_categories",
                          "Имена категорий пользователя (без системных и архивных) — точные имена для аргументов "
@@ -152,7 +154,9 @@ json build_registry() {
                          {{"from", from}, {"to", to}, {"currency", currency_prop()}}, {"from", "to"}));
     tools.push_back(tool("balance",
                          "Баланс на конец дня date (по умолчанию — сегодня): по всем кошелькам или только по "
-                         "кошельку wallet. Баланс кошелька — в его валюте, итог total — в валюте currency.",
+                         "кошельку wallet. Баланс кошелька — в его валюте, итог total — в валюте currency; без wallet "
+                         "это только ликвидные кошельки (total_scope), активы и долги в него не входят — смотри "
+                         "net_worth.",
                          {{"wallet", {{"type", "string"}, {"description", "Имя кошелька (можно начало имени)"}}},
                           {"date", date_prop("День, ГГГГ-ММ-ДД: баланс на его конец")},
                           {"currency", currency_prop()}}));
@@ -176,8 +180,11 @@ json build_registry() {
         "count и total таких же операций во всех кошельках; если count больше 0, повтори поиск без wallets, "
         "а не отвечай, что операций нет. "
         "kind по умолчанию \"expense\": total — сколько потрачено, "
-        "неотрицательное. kind \"income\" и \"transfer\" — сумма доходов или переводов. kind \"any\" — все "
-        "типы, тогда total — сальдо: доходы минус расходы, прямые переводы между кошельками в него не входят; "
+        "неотрицательное. kind \"income\" и \"transfer\" — сумма доходов или переводов. kind \"debt\" — выдача и "
+        "возврат долга (прямая проводка с долговым кошельком), total — сумма движения без знака; для долгов "
+        "передавай kind \"debt\" и counterparty — имя контрагента (не вместе с wallets), остаток долга — в "
+        "list_debts. kind \"any\" — все "
+        "типы, тогда total — сальдо: доходы минус расходы, прямые переводы и долги в него не входят; "
         "при \"any\" без других фильтров total нет. Период необязателен: без to — по сегодня, без from — с "
         "начала истории (в ответе period.from: null). Для вопросов «когда последний раз…», «когда впервые…» "
         "период не задавай.",
@@ -199,8 +206,11 @@ json build_registry() {
          {"categories", names_prop("Имена категорий. Нужны все — не передавай")},
          {"exclude_categories", exclude},
          {"wallets", names_prop("Имена кошельков. Нужны все — не передавай")},
+         {"counterparty", {{"type", "string"},
+                           {"description", "Имя контрагента (можно начало имени): операции по его долговым "
+                                           "кошелькам; с kind \"debt\". Не вместе с wallets"}}},
          {"kind", {{"type", "string"},
-                   {"enum", {"expense", "income", "transfer", "any"}},
+                   {"enum", {"expense", "income", "transfer", "debt", "any"}},
                    {"description", "Тип операций, по умолчанию expense"}}},
          {"limit", {{"type", "integer"},
                     {"minimum", 1},
@@ -211,6 +221,49 @@ json build_registry() {
                      {"description", "next_cursor из прошлого ответа — следующая страница. Передавай без "
                                      "изменений, остальные аргументы — те же"}}},
          {"currency", currency_prop()}}));
+    constexpr const char* kPeriodDefault =
+        " Период необязателен: без to — сегодня, без from — с 1 января года to.";
+    tools.push_back(tool(
+        "list_assets",
+        "Капитал: активы (квартира, авто, прочее) — оценка value, вложено invested, переоценка (revaluation_total "
+        "накопленная, revaluation_period за период), доходность return_pct в процентах и те же суммы в валюте "
+        "currency (*_eq); totals — итоги по активам." +
+            std::string(kPeriodDefault),
+        {{"from", date_prop("Начало периода, ГГГГ-ММ-ДД (для переоценки за период)")},
+         {"to", date_prop("Дата оценки, ГГГГ-ММ-ДД, включительно")},
+         {"currency", currency_prop()}}));
+    tools.push_back(tool(
+        "list_debts",
+        "Долги и займы по контрагентам: остаток на конец периода balance_to (direction: owed_to_me — мне должны, "
+        "i_owe — я должен, settled — закрыт), срок возврата due_date, движение за период inflow и outflow. "
+        "receivable_eq — сколько мне должны, payable_eq — сколько должен я, balance_eq — разница. counterparty — "
+        "только один контрагент; закрытые долги без движения скрыты, include_zero показывает их." +
+            std::string(kPeriodDefault),
+        {{"from", date_prop("Начало периода, ГГГГ-ММ-ДД (для движения inflow и outflow)")},
+         {"to", date_prop("Конец периода (дата остатка), ГГГГ-ММ-ДД, включительно")},
+         {"counterparty", {{"type", "string"}, {"description", "Имя контрагента (можно начало имени). Все — не передавай"}}},
+         {"include_zero", {{"type", "boolean"}, {"description", "true — показать и закрытые долги без движения"}}},
+         {"currency", currency_prop()}}));
+    tools.push_back(tool("list_counterparties",
+                         "Контрагенты, у которых могут быть долги: точные имена для counterparty в list_debts и "
+                         "search_operations.",
+                         {{"include_archived", {{"type", "boolean"}, {"description", "true — и архивные"}}}}));
+    tools.push_back(tool(
+        "net_worth",
+        "Сколько всего: на конец дня date (по умолчанию сегодня) liquid — ликвидные кошельки, assets — активы, "
+        "net_worth — ликвидные плюс активы (без долгов), receivable — мне должны, payable — я должен, with_debts "
+        "— итого с долгами. Всё в валюте currency, посчитано сервером.",
+        {{"date", date_prop("День, ГГГГ-ММ-ДД: итоги на его конец")}, {"currency", currency_prop()}}));
+    tools.push_back(tool(
+        "net_worth_history",
+        std::string(kPeriodFirst) +
+            " Динамика итогов net_worth по месяцам или годам периода: на конец каждого бакета liquid, assets, "
+            "net_worth, receivable, payable, with_debts. Не больше 60 бакетов.",
+        {{"from", from},
+         {"to", to},
+         {"step", {{"type", "string"}, {"enum", {"month", "year"}}, {"description", "Длина бакета: month или year"}}},
+         {"currency", currency_prop()}},
+        {"from", "to", "step"}));
     tools.push_back(tool(
         "ask_docs",
         "Отвечает на вопросы «как работает система, приложение или MCP» по описанию системы: как считается "
@@ -256,8 +309,10 @@ void check_value(const std::string& key, const json& value, const json& schema) 
         if (schema.contains("maxLength") && utf8_chars(value.get<std::string>()) > schema["maxLength"].get<std::size_t>()) {
             bad("не длиннее " + schema["maxLength"].dump() + " символов");
         }
+    } else if (type == "boolean") {
+        if (!value.is_boolean()) bad("ожидается true или false");
     } else if (type == "integer") {
-        bool integral = value.is_number_integer() ||
+        bool integral =value.is_number_integer() ||
                         (value.is_number_float() && value.get<double>() == static_cast<double>(static_cast<long long>(value.get<double>())));
         if (!integral) bad("ожидается целое число");
         long long v = value.is_number_integer() ? value.get<long long>() : static_cast<long long>(value.get<double>());
@@ -449,7 +504,79 @@ public:
         for (const auto& w : accounts().wallets) {
             if (w.uuid == wallet_uuid) return w.iso_code;
         }
+        // Долговые кошельки справочник кошельков не отдаёт (design D1).
+        for (const auto& w : extras().debt_wallets) {
+            if (w.uuid == wallet_uuid) return w.iso_code;
+        }
         return {};
+    }
+
+    // Признак актива и долговые кошельки из того же справочника счетов
+    // (design D1). Истёк раньше самого справочника — перечитываем его целиком.
+    const directory::Extras& extras() {
+        if (!extras_) {
+            auto cached = ctx_.directory.extras(ctx_.reports.key());
+            if (cached) {
+                extras_ = std::move(*cached);
+            } else {
+                load_accounts();
+            }
+        }
+        return *extras_;
+    }
+
+    // asset_type кошелька: 0 — ликвидный.
+    int asset_type_of(const std::string& wallet_uuid) {
+        const auto& m = extras().asset_type;
+        auto it = m.find(wallet_uuid);
+        return it == m.end() ? 0 : it->second;
+    }
+
+    // Контрагент по имени: те же правила, что у кошельков и категорий. Архивные
+    // участвуют: долг у них может быть ненулевым.
+    text::Named counterparty(const std::string& name) {
+        auto items = [this] {
+            std::vector<text::Named> out;
+            for (const auto& cp : counterparties()) out.push_back({cp.uuid, cp.name});
+            return out;
+        };
+        text::Match m = text::resolve_name(name, items());
+        if (m.kind == text::Match::Kind::NotFound && !counterparties_fresh_) {
+            // Контрагента могли только что завести в приложении.
+            ctx_.directory.drop_counterparties(ctx_.reports.key());
+            counterparties_.reset();
+            m = text::resolve_name(name, items());
+        }
+        if (m.kind == text::Match::Kind::Found) return m.found;
+        if (m.kind == text::Match::Kind::Ambiguous) {
+            std::vector<std::string> names;
+            for (const auto& c : m.candidates) names.push_back(c.name);
+            throw ToolFailure("\"" + name + "\" подходит к нескольким: " + join(names) + ". Уточните.");
+        }
+        std::vector<std::string> all;
+        for (const auto& n : items()) all.push_back(n.name);
+        if (all.empty()) {
+            throw ToolFailure("\"" + name + "\" не найдено. Контрагентов пока нет — заведите их в приложении.");
+        }
+        throw ToolFailure("\"" + name + "\" не найдено. Есть: " + join(all) + ".");
+    }
+
+    // Все контрагенты леджера, включая архивных.
+    const std::vector<directory::Counterparty>& counterparties() {
+        if (!counterparties_) {
+            auto cached = ctx_.directory.counterparties(ctx_.reports.key());
+            if (cached) {
+                counterparties_ = std::move(*cached);
+            } else {
+                auto parsed = directory::parse_counterparties(
+                    fetch("/api/reports/counterparties?include_archived=true"));
+                if (!parsed) throw ReportsDown();
+                counterparties_ = std::move(*parsed);
+                ctx_.directory.put_counterparties(ctx_.reports.key(), *counterparties_);
+                counterparties_fresh_ = true;
+            }
+        }
+        return *counterparties_;
     }
 
 private:
@@ -457,7 +584,9 @@ private:
         json body = fetch("/api/reports/accounts");
         if (!body.contains("accounts") || !body["accounts"].is_array()) throw ReportsDown();
         accounts_ = resolver::parse_accounts(body);
+        extras_ = directory::parse_extras(body);
         ctx_.directory.put_accounts(ctx_.reports.key(), *accounts_);
+        ctx_.directory.put_extras(ctx_.reports.key(), *extras_);
         fresh_ = true;
     }
 
@@ -521,7 +650,10 @@ private:
     Context& ctx_;
     std::optional<resolver::Accounts> accounts_;
     std::optional<directory::Currencies> currencies_;
+    std::optional<directory::Extras> extras_;
+    std::optional<std::vector<directory::Counterparty>> counterparties_;
     bool fresh_ = false; // справочник уже загружен в этом вызове
+    bool counterparties_fresh_ = false; // справочник контрагентов уже загружен в этом вызове
 };
 
 std::vector<text::Named> resolve_all(Call& c, const json& args, const char* key, bool wallets) {
@@ -599,6 +731,22 @@ ojson ledger_overview(Call& c, const Context& ctx) {
             {"hint", count > 0 ? kOverviewHint : kOverviewEmptyHint}};
 }
 
+constexpr const char* kWalletsHint =
+    "total — только ликвидные кошельки, он не равен сумме всех показанных (активы в него не входят). "
+    "Активы — list_assets, долги — list_debts, всё вместе — net_worth.";
+
+// asset_type wallet-report (1 — недвижимость, 2 — авто, 3 — прочее) → строка ответа.
+const char* asset_type_name(int asset_type) {
+    switch (asset_type) {
+    case 1:
+        return "real_estate";
+    case 2:
+        return "vehicle";
+    default:
+        return "other";
+    }
+}
+
 // list_wallets и balance: /balance?date=<день после> (граница не включается).
 ojson wallets_balance(Call& c, const json& args, const dates::Date& day) {
     Eq eq = c.currency(args);
@@ -621,7 +769,13 @@ ojson wallets_balance(Call& c, const json& args, const dates::Date& day) {
         if (one && w.uuid != one->uuid) continue;
         auto it = rows.find(w.uuid);
         json bal = it != rows.end() && it->second->contains("balance") ? (*it->second)["balance"] : json("0");
-        wallets.push_back({{"name", w.name}, {"currency", w.iso_code}, {"balance", amount(bal, w.precision)}});
+        ojson row = {{"name", w.name}, {"currency", w.iso_code}, {"balance", amount(bal, w.precision)}};
+        // Тип: актив (квартира, машина) или ликвидный. Долговые кошельки
+        // справочник сюда не пускает — их остатки в list_debts.
+        const int asset = c.asset_type_of(w.uuid);
+        row["type"] = asset != 0 ? "asset" : "liquid";
+        if (asset != 0) row["asset_type"] = asset_type_name(asset);
+        wallets.push_back(std::move(row));
         if (one) {
             json bal_eq = it != rows.end() && it->second->contains("balance_eq") ? (*it->second)["balance_eq"] : json("0");
             total = amount(bal_eq, eq.precision);
@@ -633,11 +787,14 @@ ojson wallets_balance(Call& c, const json& args, const dates::Date& day) {
         total = amount(body.value("total_eq", json("0")), eq.precision);
         incomplete = body.value("incomplete", false);
     }
-    return {{"date", dates::to_string(day)},
-            {"currency", eq.iso},
-            {"wallets", wallets},
-            {"total", total},
-            {"incomplete", incomplete}};
+    ojson out = {{"date", dates::to_string(day)},
+                 {"currency", eq.iso},
+                 {"wallets", wallets},
+                 {"total", total},
+                 {"total_scope", one ? "wallet" : "liquid"},
+                 {"incomplete", incomplete}};
+    if (!one) out["hint"] = kWalletsHint;
+    return out;
 }
 
 ojson list_wallets(Call& c, const json& args, const Context& ctx) { return wallets_balance(c, args, ctx.today); }
@@ -645,6 +802,261 @@ ojson list_wallets(Call& c, const json& args, const Context& ctx) { return walle
 ojson balance(Call& c, const json& args, const Context& ctx) {
     dates::Date day = has(args, "date") ? date_arg(args, "date") : ctx.today;
     return wallets_balance(c, args, day);
+}
+
+// ---------------------------------------------------------------------------
+// Капитал и долги (change add-capital-and-debt-tools). Суммы — значения
+// wallet-report: сервис форматирует их по precision и сравнивает знак, но
+// складывает только итог по одному контрагенту (list_debts с counterparty).
+
+// precision строки отчёта: «smallint текстом» или число; нет — 2.
+int row_precision(const json& r) {
+    if (r.is_object() && r.contains("precision")) {
+        const json& p = r["precision"];
+        if (p.is_number_integer()) return p.get<int>();
+        if (p.is_string()) {
+            try {
+                return std::stoi(p.get<std::string>());
+            } catch (const std::exception&) {
+            }
+        }
+    }
+    return 2;
+}
+
+// Строка суммы wallet-report без префикса: null — нет курса.
+ojson money(const json& row, const char* key, int precision) {
+    if (!row.is_object() || !row.contains(key)) return nullptr;
+    return amount(row[key], precision);
+}
+
+bool is_zero_amount(const json& v) {
+    auto d = dec(v);
+    return d && d->units == 0;
+}
+
+// Направление долга по знаку остатка: «+» — контрагент должен леджеру.
+ojson direction_of(const json& balance) {
+    auto d = dec(balance);
+    if (!d) return nullptr;
+    if (d->units > 0) return "owed_to_me";
+    if (d->units < 0) return "i_owe";
+    return "settled";
+}
+
+// Период list_assets и list_debts (design D4): без to — сегодня, без from —
+// 1 января года to.
+Period report_period(const json& args, const dates::Date& today) {
+    dates::Date to = has(args, "to") ? date_arg(args, "to") : today;
+    dates::Date from = has(args, "from") ? date_arg(args, "from") : dates::Date{to.year, 1, 1};
+    if (to < from) {
+        throw ToolFailure("Период неверен: from (" + dates::to_string(from) + ") позже to (" + dates::to_string(to) +
+                          ").");
+    }
+    return {from, to};
+}
+
+ojson list_assets(Call& c, const json& args, const Context& ctx) {
+    Period p = report_period(args, ctx.today);
+    Eq eq = c.currency(args);
+    json body = c.fetch(query("/api/reports/assets", {{"from", dates::period_from(p.from)},
+                                                      {"to", dates::period_to(p.to)},
+                                                      {"eq_currency", eq.iso}}));
+    if (!body.contains("assets") || !body["assets"].is_array()) throw ReportsDown();
+
+    ojson assets = ojson::array();
+    for (const auto& a : body["assets"]) {
+        if (!a.is_object()) continue;
+        const int prec = row_precision(a);
+        std::string iso = c.wallet_iso(a.value("account_uuid", ""));
+        if (iso.empty()) iso = a.value("symbol", "");
+        assets.push_back({{"name", a.value("account_name", "")},
+                          {"asset_type", asset_type_name(a.value("asset_type", 3))},
+                          {"currency", iso},
+                          {"is_archived", a.value("is_archived", false)},
+                          {"include_in_net_worth", a.value("include_in_net_worth", true)},
+                          {"value", money(a, "value", prec)},
+                          {"invested", money(a, "invested", prec)},
+                          {"revaluation_total", money(a, "revaluation_total", prec)},
+                          {"revaluation_period", money(a, "revaluation_period", prec)},
+                          {"return_pct", a.contains("return_pct") && a["return_pct"].is_string() ? ojson(a["return_pct"].get<std::string>())
+                                                                                                  : ojson(nullptr)},
+                          {"value_eq", money(a, "value_eq", eq.precision)},
+                          {"invested_eq", money(a, "invested_eq", eq.precision)},
+                          {"revaluation_total_eq", money(a, "revaluation_total_eq", eq.precision)},
+                          {"revaluation_period_eq", money(a, "revaluation_period_eq", eq.precision)}});
+    }
+    ojson totals = {{"value_eq", money(body, "value_eq", eq.precision)},
+                    {"invested_eq", money(body, "invested_eq", eq.precision)},
+                    {"revaluation_total_eq", money(body, "revaluation_total_eq", eq.precision)},
+                    {"revaluation_period_eq", money(body, "revaluation_period_eq", eq.precision)}};
+    return {{"period", p.echo()}, {"currency", eq.iso}, {"assets", assets}, {"totals", totals},
+            {"incomplete", body.value("incomplete", false)}};
+}
+
+ojson list_counterparties(Call& c, const json& args) {
+    const bool archived = has(args, "include_archived") && args["include_archived"].get<bool>();
+    ojson list = ojson::array();
+    for (const auto& cp : c.counterparties()) {
+        if (cp.is_archived && !archived) continue;
+        ojson row = {{"name", cp.name}};
+        if (!cp.comment.empty()) row["comment"] = cp.comment;
+        if (cp.is_archived) row["is_archived"] = true;
+        list.push_back(std::move(row));
+    }
+    return {{"counterparties", list}};
+}
+
+ojson list_debts(Call& c, const json& args, const Context& ctx) {
+    Period p = report_period(args, ctx.today);
+    std::optional<text::Named> only;
+    if (has(args, "counterparty")) only = c.counterparty(args["counterparty"].get<std::string>());
+    const bool include_zero = has(args, "include_zero") && args["include_zero"].get<bool>();
+    Eq eq = c.currency(args);
+
+    json body = c.fetch(query("/api/reports/debts", {{"from", dates::period_from(p.from)},
+                                                     {"to", dates::period_to(p.to)},
+                                                     {"eq_currency", eq.iso}}));
+    if (!body.contains("counterparties") || !body["counterparties"].is_array()) throw ReportsDown();
+
+    // Итоги по выбранному контрагенту — сумма его кошельков (в отчёте они по
+    // всему леджеру): «мне должны» — положительные остатки, «я должен» —
+    // модули отрицательных, только пересчитанные в эквивалент.
+    decimal::Decimal receivable, payable;
+    bool incomplete = false;
+
+    ojson list = ojson::array();
+    for (const auto& cp : body["counterparties"]) {
+        if (!cp.is_object()) continue;
+        if (only && cp.value("counterparty_uuid", "") != only->uuid) continue;
+        ojson accounts = ojson::array();
+        for (const auto& a : cp.value("accounts", json::array())) {
+            if (!a.is_object()) continue;
+            if (only) {
+                auto eqv = a.contains("balance_to_eq") ? dec(a["balance_to_eq"]) : std::nullopt;
+                if (!eqv) {
+                    incomplete = true;
+                } else if (eqv->units > 0) {
+                    receivable = decimal::add(receivable, *eqv);
+                } else if (eqv->units < 0) {
+                    payable = decimal::sub(payable, *eqv);
+                }
+            }
+            const int prec = row_precision(a);
+            const json zero = "0";
+            const bool settled = is_zero_amount(a.value("balance_to", zero)) && is_zero_amount(a.value("inflow", zero)) &&
+                                 is_zero_amount(a.value("outflow", zero));
+            if (settled && !include_zero) continue;
+            std::string iso;
+            for (const auto& w : c.extras().debt_wallets) {
+                if (w.uuid == a.value("account_uuid", "")) iso = w.iso_code;
+            }
+            if (iso.empty()) iso = a.value("symbol", "");
+            ojson row = {{"name", a.value("account_name", "")},
+                         {"currency", iso},
+                         {"is_archived", a.value("is_archived", false)},
+                         {"direction", direction_of(a.value("balance_to", json(nullptr)))},
+                         {"due_date", a.contains("due_date") && a["due_date"].is_string() ? ojson(a["due_date"].get<std::string>())
+                                                                                          : ojson(nullptr)},
+                         {"balance_from", money(a, "balance_from", prec)},
+                         {"inflow", money(a, "inflow", prec)},
+                         {"outflow", money(a, "outflow", prec)},
+                         {"balance_to", money(a, "balance_to", prec)},
+                         {"balance_to_eq", money(a, "balance_to_eq", eq.precision)}};
+            const std::string comment = a.value("comment", "");
+            if (!comment.empty()) {
+                row["comment"] = comment.size() > kCommentBytes ? text::truncate_utf8(comment, kCommentBytes - 3) : comment;
+            }
+            accounts.push_back(std::move(row));
+        }
+        if (accounts.empty()) continue;
+        const json cp_balance = cp.value("balance_eq", json(nullptr));
+        list.push_back({{"name", cp.value("name", "")},
+                        {"is_archived", cp.value("is_archived", false)},
+                        {"direction", direction_of(cp_balance)},
+                        {"balance_eq", amount(cp_balance, eq.precision)},
+                        {"incomplete", cp.value("incomplete", false)},
+                        {"accounts", accounts}});
+    }
+
+    ojson out = {{"period", p.echo()}, {"currency", eq.iso}, {"counterparties", list}};
+    if (only) {
+        out["receivable_eq"] = decimal::format(receivable, eq.precision);
+        out["payable_eq"] = decimal::format(payable, eq.precision);
+        out["balance_eq"] = decimal::format(decimal::sub(receivable, payable), eq.precision);
+        out["incomplete"] = incomplete;
+    } else {
+        out["receivable_eq"] = money(body, "receivable_eq", eq.precision);
+        out["payable_eq"] = money(body, "payable_eq", eq.precision);
+        out["balance_eq"] = money(body, "balance_eq", eq.precision);
+        out["incomplete"] = body.value("incomplete", false);
+    }
+    return out;
+}
+
+constexpr const char* kNetWorthHint =
+    "net_worth — ликвидные кошельки плюс активы, долги в него не входят; with_debts — то же с долгами "
+    "(плюс receivable, минус payable).";
+
+// Итоги капитала одного ответа /balance или бакета /balance-series.
+// nullopt — нет обязательных полей (старый wallet-report без capital-assets
+// или debts).
+bool has_net_worth_fields(const json& r) {
+    for (const char* k : {"total_eq", "capital_eq", "net_worth_eq", "receivable_eq", "payable_eq", "with_debts_eq"}) {
+        if (!r.contains(k) || !r[k].is_string()) return false;
+    }
+    return true;
+}
+
+void put_net_worth(ojson& out, const json& r, int precision) {
+    out["liquid"] = amount(r["total_eq"], precision);
+    out["assets"] = amount(r["capital_eq"], precision);
+    out["net_worth"] = amount(r["net_worth_eq"], precision);
+    out["receivable"] = amount(r["receivable_eq"], precision);
+    out["payable"] = amount(r["payable_eq"], precision);
+    out["with_debts"] = amount(r["with_debts_eq"], precision);
+    out["incomplete"] = r.value("incomplete", false);
+    out["assets_incomplete"] = r.value("capital_incomplete", false);
+    out["debts_incomplete"] = r.value("debts_incomplete", false);
+}
+
+ojson net_worth(Call& c, const json& args, const Context& ctx) {
+    dates::Date day = has(args, "date") ? date_arg(args, "date") : ctx.today;
+    Eq eq = c.currency(args);
+    json body = c.fetch(query("/api/reports/balance", {{"date", dates::balance_date_end_of(day)}, {"eq_currency", eq.iso}}));
+    if (!has_net_worth_fields(body)) throw ReportsDown();
+    ojson out = {{"date", dates::to_string(day)}, {"currency", eq.iso}};
+    put_net_worth(out, body, eq.precision);
+    out["hint"] = kNetWorthHint;
+    return out;
+}
+
+constexpr int kMaxBuckets = 60;
+
+ojson net_worth_history(Call& c, const json& args) {
+    Period p = period_arg(args, "from", "to");
+    const std::string step = args["step"].get<std::string>();
+    const int buckets = step == "year" ? p.to.year - p.from.year + 1
+                                       : (p.to.year * 12 + p.to.month) - (p.from.year * 12 + p.from.month) + 1;
+    if (buckets > kMaxBuckets) {
+        throw ToolFailure("Период слишком длинный: " + std::to_string(buckets) + " бакетов, не больше " +
+                          std::to_string(kMaxBuckets) + ". Сократите период" +
+                          (step == "month" ? " или возьмите step year." : "."));
+    }
+    Eq eq = c.currency(args);
+    json body = c.fetch(query("/api/reports/balance-series", {{"from", dates::period_from(p.from)},
+                                                              {"to", dates::period_to(p.to)},
+                                                              {"step", step},
+                                                              {"eq_currency", eq.iso}}));
+    if (!body.contains("buckets") || !body["buckets"].is_array()) throw ReportsDown();
+    ojson rows = ojson::array();
+    for (const auto& b : body["buckets"]) {
+        if (!b.is_object() || !has_net_worth_fields(b)) throw ReportsDown();
+        ojson row = {{"bucket_start", b.value("bucket_start", "")}, {"bucket_end", b.value("bucket_end", "")}};
+        put_net_worth(row, b, eq.precision);
+        rows.push_back(std::move(row));
+    }
+    return {{"period", p.echo()}, {"step", step}, {"currency", eq.iso}, {"buckets", rows}, {"hint", kNetWorthHint}};
 }
 
 // Аргументы categories и exclude_categories вместе — ошибка до wallet-report (D5).
@@ -1258,6 +1670,11 @@ ojson search_operations(Call& c, const json& args, const Context& ctx) {
     bool from_given = false;
     Period p = search_period(args, ctx.today, from_given);
     check_category_lists(args);
+    // Пересечения «кошельки ∩ контрагент» wallet-report не умеет: его wallet_uuid
+    // объединяет значения по ИЛИ (design D6).
+    if (has(args, "wallets") && has(args, "counterparty")) {
+        throw ToolFailure("Задайте wallets или counterparty, не оба.");
+    }
     std::string kind = has(args, "kind") ? args["kind"].get<std::string>() : "expense";
     // Варианты текста — повторённым q у wallet-report: ИЛИ и итог по
     // объединению считает SQL (операция под двумя вариантами — один раз).
@@ -1271,6 +1688,34 @@ ojson search_operations(Call& c, const json& args, const Context& ctx) {
     std::vector<text::Named> cats = resolve_all(c, args, "categories", false);
     std::vector<text::Named> excluded = resolve_all(c, args, "exclude_categories", false);
     std::vector<text::Named> wallets = resolve_all(c, args, "wallets", true);
+    // counterparty → долговые кошельки контрагента (design D6): wallet_uuid
+    // wallet-report принимает кошелёк любой стороны проводки.
+    std::vector<text::Named> debt_wallets;
+    const bool by_counterparty = has(args, "counterparty");
+    if (by_counterparty) {
+        const text::Named cp = c.counterparty(args["counterparty"].get<std::string>());
+        for (const auto& w : c.extras().debt_wallets) {
+            if (w.counterparty_uuid == cp.uuid) debt_wallets.push_back({w.uuid, w.name});
+        }
+        if (debt_wallets.size() > static_cast<std::size_t>(kMaxNames)) {
+            throw ToolFailure("У контрагента \"" + cp.name + "\" слишком много долговых кошельков (больше " +
+                              std::to_string(kMaxNames) + ") — поиск по ним невозможен.");
+        }
+        if (debt_wallets.empty()) {
+            // Долгов у контрагента нет — искать нечего, wallet-report не вызываем.
+            ojson period = p.echo();
+            if (!from_given) period["from"] = nullptr;
+            return {{"period", period},
+                    {"currency", eq.iso},
+                    {"kind", kind},
+                    {"operations", ojson::array()},
+                    {"has_more", false},
+                    {"total", decimal::format(decimal::Decimal{}, eq.precision)},
+                    {"count", 0},
+                    {"incomplete", false}};
+        }
+        wallets = debt_wallets;
+    }
 
     auto uuids = [](const std::vector<text::Named>& v) {
         std::string out;
@@ -1312,16 +1757,29 @@ ojson search_operations(Call& c, const json& args, const Context& ctx) {
         if (!o.is_object()) continue;
         std::string okind = o.value("kind", "");
         int precision = o.contains("precision") && o["precision"].is_number_integer() ? o["precision"].get<int>() : 2;
-        std::string wallet_uuid = okind == "transfer" ? o.value("from_uuid", "") : o.value("wallet_uuid", "");
+        const bool direct = okind == "transfer" || okind == "debt"; // кошелёк → кошелёк
+        std::string wallet_uuid = direct ? o.value("from_uuid", "") : o.value("wallet_uuid", "");
         std::string iso = c.wallet_iso(wallet_uuid);
         if (iso.empty()) iso = o.value("symbol", "");
         ojson row = {{"date", op_date(o.value("date", ""))},
                      {"kind", okind},
                      {"amount", amount(o.value("amount", json("0")), precision)},
                      {"currency", iso}};
-        if (okind == "transfer") {
+        if (direct) {
             row["from"] = o.value("from_name", "");
             row["to"] = o.value("to_name", "");
+            if (okind == "debt") {
+                // Имя контрагента по его uuid; справочник недоступен — строка без него.
+                try {
+                    const std::string cp_uuid = o.contains("counterparty_uuid") && o["counterparty_uuid"].is_string()
+                                                    ? o["counterparty_uuid"].get<std::string>()
+                                                    : "";
+                    for (const auto& cp : c.counterparties()) {
+                        if (cp.uuid == cp_uuid) row["counterparty"] = cp.name;
+                    }
+                } catch (const ReportsDown&) {
+                }
+            }
         } else {
             row["category"] = o.value("category_name", "");
             row["wallet"] = o.value("wallet_name", "");
@@ -1350,6 +1808,10 @@ ojson search_operations(Call& c, const json& args, const Context& ctx) {
     }
     if (filtered) {
         out["total"] = amount(body["total_eq"], eq.precision);
+        // debt: сумма движения без знака (спека wallet-tools «Знак итога поиска»).
+        if (kind == "debt") {
+            if (auto t = dec(body["total_eq"]); t && t->units < 0) out["total"] = decimal::format(decimal::sub({}, *t), eq.precision);
+        }
         out["count"] = body.value("total_count", 0);
         out["incomplete"] = body.value("total_incomplete", false);
         if (body.contains("summary") && body["summary"].is_object()) {
@@ -1365,7 +1827,7 @@ ojson search_operations(Call& c, const json& args, const Context& ctx) {
         }
         // Пусто при фильтре по кошелькам — проверить, не лежат ли такие же
         // операции в других (issue #39: модель потеряла Cash в списке из 71).
-        if (!wallets.empty() && cursor.date.empty() && body.value("total_count", 0) == 0) {
+        if (!wallets.empty() && !by_counterparty && cursor.date.empty() && body.value("total_count", 0) == 0) {
             if (auto outside = outside_wallets(c, params, eq.precision)) out["outside_wallets"] = std::move(*outside);
         }
     }
@@ -1497,8 +1959,10 @@ json without_wildcards(const json& arguments) {
             }
         }
     }
-    if (args.contains("wallet") && args["wallet"].is_string() && trim(args["wallet"].get<std::string>()) == kAllNames) {
-        args.erase("wallet");
+    for (const char* key : {"wallet", "counterparty"}) {
+        if (args.contains(key) && args[key].is_string() && trim(args[key].get<std::string>()) == kAllNames) {
+            args.erase(key);
+        }
     }
     return args;
 }
@@ -1531,6 +1995,16 @@ Outcome call(const std::string& name, const json& raw_arguments, Context& ctx) {
             result = balance(c, arguments, ctx);
         } else if (name == "search_operations") {
             result = search_operations(c, arguments, ctx);
+        } else if (name == "list_assets") {
+            result = list_assets(c, arguments, ctx);
+        } else if (name == "list_debts") {
+            result = list_debts(c, arguments, ctx);
+        } else if (name == "list_counterparties") {
+            result = list_counterparties(c, arguments);
+        } else if (name == "net_worth") {
+            result = net_worth(c, arguments, ctx);
+        } else if (name == "net_worth_history") {
+            result = net_worth_history(c, arguments);
         }
         out.kind = Outcome::Kind::Ok;
         out.text = result.dump();

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Сквозная проверка wallet-mcp (задача 7.1 add-mcp-read-tools): без токена —
-# 401, затем initialize → tools/list → каждый из шести инструментов.
+# 401, затем initialize → tools/list → инструменты данных (в том числе капитал и долги).
 #
 #   MCP_TOKEN=wmcp_… bash scripts/smoke.sh http://<хост>:8090/api/mcp/ [from] [to]
 #
@@ -49,7 +49,7 @@ rpc '{"jsonrpc":"2.0","method":"notifications/initialized"}'
 if [[ "$code" == "202" ]]; then echo "ok    notifications/initialized → 202"; else echo "FAIL  notifications/initialized → $code"; fail=1; fi
 
 rpc '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-check "tools/list: 6 инструментов" '.result.tools | length == 6'
+check "tools/list: 13 инструментов (14 с ask_docs)" '.result.tools | length == 13 or length == 14'
 
 call() { # call <id> <имя> <arguments json>
     rpc "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}"
@@ -66,6 +66,16 @@ call 8 search_operations "{\"from\":\"$from\",\"to\":\"$to\",\"limit\":5}"
 # improve-search-summary: исключение по тексту и сводка (нужен wallet-report с summary).
 call 10 search_operations "{\"text\":[\"стриж\",\"barber\"],\"exclude_text\":[\"машинк\"],\"limit\":5}"
 check "search_operations: summary с датами и категориями" '(.result.content[0].text | fromjson | .summary | has("by_category"))'
+
+# add-capital-and-debt-tools: капитал и долги. Суммы сверить с экранами «Капитал»
+# и «Долги» веба; нужен wallet-report с /assets, /debts и итогами капитала в /balance.
+call 11 list_assets '{}'
+call 12 list_debts '{}'
+call 13 list_counterparties '{}'
+call 14 net_worth '{}'
+check "net_worth: итоги капитала и долгов" '(.result.content[0].text | fromjson | has("net_worth") and has("with_debts"))'
+call 15 net_worth_history "{\"from\":\"$from\",\"to\":\"$to\",\"step\":\"month\"}"
+call 16 search_operations '{"kind":"debt","limit":5}'
 
 rpc '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"list_categories","arguments":{"as_user_id":"00000000-0000-4000-8000-000000000000"}}}'
 check "as_user_id → -32602" '.error.code == -32602'
