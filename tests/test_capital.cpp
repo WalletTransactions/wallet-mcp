@@ -145,17 +145,22 @@ TEST(capital_parse_extras) {
     json archived = cap_wallet("w-old", "Старая", "RUB", 3, nullptr);
     archived["is_archived"] = true;
     body["accounts"].push_back(archived);
+    // Закрытый долг: кошелёк архивный, но операции по нему остаются — кошелёк нужен поиску по контрагенту.
+    json closed_debt = cap_wallet("w-debt-closed", "Закрытый", "EUR", nullptr, "cp-closed");
+    closed_debt["is_archived"] = true;
+    body["accounts"].push_back(closed_debt);
     directory::Extras x = directory::parse_extras(body);
     CHECK_EQ(x.asset_type.size(), 2u);
     CHECK_EQ(x.asset_type["w-flat"], 1);
     CHECK_EQ(x.asset_type["w-car"], 2);
     CHECK(x.asset_type.count("w-cash") == 0); // ликвидный
     CHECK(x.asset_type.count("w-old") == 0);  // архивный
-    REQUIRE(x.debt_wallets.size() == 2u);
+    REQUIRE(x.debt_wallets.size() == 3u);
     CHECK_EQ(x.debt_wallets[0].uuid, "w-debt-ivan");
     CHECK_EQ(x.debt_wallets[0].counterparty_uuid, "cp-ivan");
     CHECK_EQ(x.debt_wallets[0].iso_code, "EUR");
     CHECK_EQ(x.debt_wallets[1].counterparty_uuid, "cp-petr");
+    CHECK_EQ(x.debt_wallets[2].uuid, "w-debt-closed"); // архивный долговой остаётся
 }
 
 TEST(capital_parse_extras_old_report_without_fields) {
@@ -651,6 +656,23 @@ TEST(capital_search_by_counterparty) {
     CHECK_EQ(r["operations"][0]["counterparty"], "Иван");
     // Подсказки «такие же операции в других кошельках» к контрагенту не относятся.
     CHECK(!r.contains("outside_wallets"));
+}
+
+TEST(capital_search_by_counterparty_with_archived_debt_wallet) {
+    // Закрытый долг: кошелёк архивный, операции остались. Раньше такой контрагент давал «операций нет».
+    Env e;
+    json accounts = capital_accounts();
+    json closed = cap_wallet("w-debt-igor", "Заём Игорю", "EUR", nullptr, "cp-igor");
+    closed["is_archived"] = true;
+    accounts["accounts"].push_back(closed);
+    e.reports.set("/api/reports/accounts", accounts);
+    e.reports.set("/api/reports/operations", debt_operations("700"));
+    json r = e.ok("search_operations", {{"kind", "debt"}, {"counterparty", "Игорь"}});
+    CHECK(contains(e.reports.last("/api/reports/accounts"), "include_archived=true"));
+    CHECK(contains(e.reports.last("/api/reports/operations"), "wallet_uuid=w-debt-igor"));
+    CHECK_EQ(r["count"], 1);
+    // Архивный кошелёк не попадает в имена кошельков для обычных трат.
+    CHECK(contains(e.error("search_operations", {{"wallets", {"Заём Игорю"}}}), "не найдено"));
 }
 
 TEST(capital_search_counterparty_empty_result_has_no_outside_hint) {

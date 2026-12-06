@@ -583,9 +583,17 @@ public:
 
 private:
     void load_accounts() {
-        json body = fetch("/api/reports/accounts");
+        // С архивными: у закрытого долга кошелёк архивный, а операции по нему
+        // остаются — поиск по контрагенту должен их находить. Резолверу имён
+        // отдаём только живые строки, как и раньше.
+        json body = fetch(query("/api/reports/accounts", {{"include_archived", "true"}}));
         if (!body.contains("accounts") || !body["accounts"].is_array()) throw ReportsDown();
-        accounts_ = resolver::parse_accounts(body);
+        json live = body;
+        live["accounts"] = json::array();
+        for (const auto& a : body["accounts"]) {
+            if (!a.is_object() || !a.value("is_archived", false)) live["accounts"].push_back(a);
+        }
+        accounts_ = resolver::parse_accounts(live);
         extras_ = directory::parse_extras(body);
         ctx_.directory.put_accounts(ctx_.reports.key(), *accounts_);
         ctx_.directory.put_extras(ctx_.reports.key(), *extras_);
