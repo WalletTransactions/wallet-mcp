@@ -127,9 +127,11 @@ TEST(tools_list_wallets) {
     CHECK(contains(e.reports.last("/api/reports/balance"), "eq_currency=RUB"));
     CHECK_EQ(r["date"], "2026-10-31");
     CHECK_EQ(r["currency"], "RUB");
-    CHECK_EQ(r["wallets"], (json{{{"name", "Наличные"}, {"currency", "RUB"}, {"balance", "1500.50"}},
-                                 {{"name", "Revolut"}, {"currency", "EUR"}, {"balance", "0.00"}}}));
+    CHECK_EQ(r["wallets"], (json{{{"name", "Наличные"}, {"currency", "RUB"}, {"balance", "1500.50"}, {"type", "liquid"}},
+                                 {{"name", "Revolut"}, {"currency", "EUR"}, {"balance", "0.00"}, {"type", "liquid"}}}));
     CHECK_EQ(r["total"], "1600.50");
+    CHECK_EQ(r["total_scope"], "liquid");
+    CHECK(r.contains("hint"));
     CHECK_EQ(r["incomplete"], true);
 }
 
@@ -405,8 +407,9 @@ TEST(tools_balance_one_wallet_end_of_day) {
     json r = e.ok("balance", {{"wallet", "rev"}, {"date", "2026-09-30"}});
     CHECK(contains(e.reports.last("/api/reports/balance"), "date=2026-10-01"));
     CHECK_EQ(r["date"], "2026-09-30");
-    CHECK_EQ(r["wallets"], (json{{{"name", "Revolut"}, {"currency", "EUR"}, {"balance", "200.00"}}}));
+    CHECK_EQ(r["wallets"], (json{{{"name", "Revolut"}, {"currency", "EUR"}, {"balance", "200.00"}, {"type", "liquid"}}}));
     CHECK_EQ(r["total"], "19000.40");
+    CHECK_EQ(r["total_scope"], "wallet");
     CHECK_EQ(r["incomplete"], false);
 
     CHECK(contains(e.error("balance", {{"date", "2026-04-31"}}), "Дата date"));

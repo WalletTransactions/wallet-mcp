@@ -101,13 +101,18 @@ HTTP `200`: `-32700` (не JSON), `-32600` (не JSON-RPC 2.0, батч), `-3260
 | Инструмент | Аргументы | Ответ | wallet-report |
 | --- | --- | --- | --- |
 | `ledger_overview` | — | `today`, `weekday`, `data_period{from, to}` (от первой операции до сегодня, не длиннее 36 месяцев; без операций `null`), `operations_count`, `wallets[{name, currency}]`, `currencies[]`, `default_currency` (та же валюта по умолчанию), `hint` | `data-range`, `accounts`, `currencies` |
-| `list_wallets` | `currency?` | `wallets[{name, currency, balance}]`, `total`, `incomplete`, `date` | `accounts`, `balance?date=<завтра>` |
+| `list_wallets` | `currency?` | `wallets[{name, currency, balance, type, asset_type?}]` (`type` — `liquid`/`asset`; долговых кошельков нет), `total` (только ликвидные), `total_scope: "liquid"`, `hint`, `incomplete`, `date` | `accounts`, `balance?date=<завтра>` |
 | `list_categories` | — | `categories[]` без системных и архивных | `accounts` |
 | `spending_by_category` | `from`, `to`, `categories?`, `exclude_categories?`, `compare_from?`, `compare_to?`, `currency?` | `rows[{category, amount, amount_before?, delta?, count, avg_per_month, count_before?, avg_per_month_before?, similar?}]`, `total`, `total_before?`, `incomplete`, `count`, `months`, `avg_per_month`, `count_before?`, `months_before?`, `avg_per_month_before?` | `expense-structure` ×1 или ×2 |
 | `spending_by_category_by_month` | `from`, `to`, `categories?`, `exclude_categories?`, `months_of_year?`, `currency?` | `rows[{category, amount, count, avg_per_month, by_month?, similar?}]`, `months_of_year?`, `total`, `count`, `months`, `avg_per_month`, `incomplete` | `expense-by-category-by-month` ×1 |
 | `income_expense_by_month` | `from`, `to`, `currency?` | `months[{month, income, expense}]`, `incomplete` | `income-expense-by-month` |
-| `balance` | `wallet?`, `date?`, `currency?` | как `list_wallets` на конец дня `date` | `balance?date=<date+1>` |
-| `search_operations` | `from?`, `to?`, `text?` (массив вариантов), `exclude_text?` (массив вариантов), `categories?`, `exclude_categories?`, `wallets?`, `kind?`, `limit?`, `cursor?`, `currency?` | `operations[{date, kind, amount, currency, category, wallet \| from, to, comment}]`, `has_more`, `next_cursor?`, `total`, `count`, `incomplete`, `kind`, `summary{first_date?, last_date?, avg_interval_days?, by_category[{category, count, total}]}`, `other_matches?[{category, count, total}]`, `outside_wallets?{count, total}` | `operations` с `category_uuid`/`exclude_category_uuid`/`wallet_uuid`/`kind`/`q` и `exclude_q` (повторённые)/`summary=true`/`limit`/`cursor_date`+`cursor_uuid` |
+| `balance` | `wallet?`, `date?`, `currency?` | как `list_wallets` на конец дня `date`; с `wallet` — `total_scope: "wallet"` и без `hint` | `balance?date=<date+1>` |
+| `search_operations` | `from?`, `to?`, `text?` (массив вариантов), `exclude_text?` (массив вариантов), `categories?`, `exclude_categories?`, `wallets?`, `counterparty?`, `kind?` (`expense`/`income`/`transfer`/`debt`/`any`), `limit?`, `cursor?`, `currency?` | `operations[{date, kind, amount, currency, category, wallet \| from, to, comment}]`, `has_more`, `next_cursor?`, `total`, `count`, `incomplete`, `kind`, `summary{first_date?, last_date?, avg_interval_days?, by_category[{category, count, total}]}`, `other_matches?[{category, count, total}]`, `outside_wallets?{count, total}` | `operations` с `category_uuid`/`exclude_category_uuid`/`wallet_uuid`/`kind`/`q` и `exclude_q` (повторённые)/`summary=true`/`limit`/`cursor_date`+`cursor_uuid` |
+| `list_assets` | `from?`, `to?`, `currency?` | `assets[{name, asset_type, currency, is_archived, include_in_net_worth, value, invested, revaluation_total, revaluation_period, return_pct, value_eq, invested_eq, revaluation_total_eq, revaluation_period_eq}]`, `totals{value_eq, invested_eq, revaluation_total_eq, revaluation_period_eq}`, `incomplete`, `period`, `currency` | `assets` |
+| `list_debts` | `from?`, `to?`, `counterparty?`, `include_zero?`, `currency?` | `counterparties[{name, is_archived, direction, balance_eq, incomplete, accounts[{name, currency, is_archived, direction, due_date, comment?, balance_from, inflow, outflow, balance_to, balance_to_eq}]}]`, `receivable_eq`, `payable_eq`, `balance_eq`, `incomplete`, `period`, `currency` | `debts`, `counterparties` |
+| `list_counterparties` | `include_archived?` | `counterparties[{name, comment?, is_archived?}]` | `counterparties` |
+| `net_worth` | `date?`, `currency?` | `liquid`, `assets`, `net_worth`, `receivable`, `payable`, `with_debts`, `incomplete`, `assets_incomplete`, `debts_incomplete`, `date`, `currency`, `hint` | `balance?date=<date+1>` |
+| `net_worth_history` | `from`, `to`, `step` (`month`/`year`), `currency?` | `buckets[{bucket_start, bucket_end, liquid, assets, net_worth, receivable, payable, with_debts, incomplete, assets_incomplete, debts_incomplete}]`, `step`, `period`, `currency`, `hint` | `balance-series` |
 | `ask_docs` | `question` (до 1000 символов) | `answer`, `sources[{repo, capability, heading}]` — как есть от wallet-docs; данных кошелька не читает. Только при заданном `WALLET_DOCS_URL` | `POST {WALLET_DOCS_URL}/api/docs/ask` (wallet-docs) |
 
 Детали:
@@ -120,10 +125,36 @@ HTTP `200`: `-32700` (не JSON), `-32600` (не JSON-RPC 2.0, батч), `-3260
   любом клиенте, в отличие от `instructions` (LM Studio их не показывает).
   Нужен wallet-report с `GET /api/reports/data-range`; без него инструмент
   отвечает «Отчёты временно недоступны».
-- **`ask_docs`.** Необязательный девятый инструмент: ответ на вопрос «как
+- **Капитал и долги** (change `add-capital-and-debt-tools`). Все пять
+  инструментов — тонкие обёртки над готовыми отчётами wallet-report: суммы
+  считает SQL, сервис их только форматирует по `precision`. `type` кошелька в
+  `list_wallets`/`balance` — `liquid` или `asset` (`asset_type`: `real_estate`,
+  `vehicle`, `other`); долговые кошельки справочник счетов (`resolver`) не
+  отдаёт, их остатки — в `list_debts`. `total` у `list_wallets`/`balance` —
+  только ликвидные кошельки (`total_scope`), всё вместе даёт `net_worth`:
+  `net_worth` — ликвидные плюс активы с `include_in_net_worth` (без долгов),
+  `with_debts` — ещё и долги (`receivable` минус `payable`). `list_assets` и
+  `list_debts` без `to` берут сегодня (`MCP_TZ`), без `from` — 1 января года
+  `to`. `list_debts`: `direction` — `owed_to_me` (остаток больше нуля, должны
+  мне), `i_owe` или `settled`; закрытые долги без движения за период скрыты,
+  `include_zero: true` их показывает; с `counterparty` итоги ответа считаются
+  по одному контрагенту (точной десятичной арифметикой по `balance_to_eq`
+  кошельков, кошелёк без курса в итог не входит и ставит `incomplete`), без
+  него — общие итоги отчёта. `net_worth_history` — `month` или `year`, не
+  больше 60 бакетов. Имена контрагентов — по тем же правилам, что кошельки
+  (регистр, `ё` = `е`, точное, затем уникальный префикс, `"*"` — все,
+  архивные участвуют), справочник — `counterparties?include_archived=true`,
+  кеш 60 с. `search_operations` с `kind: "debt"` — выдача и возврат долга
+  (прямая проводка с долговым кошельком), `total` без знака; `counterparty`
+  превращается в `wallet_uuid` долговых кошельков контрагента, вместе с
+  `wallets` — `isError` «Задайте wallets или counterparty, не оба.»,
+  контрагент без долговых кошельков — `count: 0` без обращения к
+  wallet-report. Старый wallet-report без этих отчётов и итогов — «Отчёты
+  временно недоступны», остальные инструменты не затронуты.
+- **`ask_docs`.** Необязательный четырнадцатый инструмент: ответ на вопрос «как
   работает система, приложение или MCP» по OpenSpec-спекам сервиса
   wallet-docs. Без `WALLET_DOCS_URL` его нет в `tools/list`, `tools/call` с
-  этим именем — `-32602`, остальные восемь работают как прежде. Для вызова
+  этим именем — `-32602`, остальные тринадцать работают как прежде. Для вызова
   сервис берёт у google-auth отдельный JWT (`aud` = `wallet-docs`, `scope` =
   `docs:ask`, кеш отдельный от JWT для wallet-report); область разделов
   определяет wallet-docs по JWT, у инструмента нет аргументов области.
