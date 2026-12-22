@@ -171,6 +171,22 @@ TEST(mcp_capital_tool_descriptions) {
     CHECK_EQ(checked, 6);
 }
 
+// Спека wallet-tools, «Валюта эквивалента»: пример кода в описании маленькая модель
+// принимала за значение и считала в RUB вместо валюты из настроек.
+TEST(mcp_currency_hint_names_no_currency) {
+    json j = call(R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})");
+    int checked = 0;
+    for (const auto& t : j["result"]["tools"]) {
+        const json& props = t["inputSchema"]["properties"];
+        if (!props.contains("currency")) continue;
+        const std::string d = props["currency"]["description"];
+        for (const char* iso : {"RUB", "EUR", "USD"}) CHECK(d.find(iso) == std::string::npos);
+        CHECK(d.find("только если пользователь сам назвал валюту") != std::string::npos);
+        ++checked;
+    }
+    CHECK_EQ(checked, 10);
+}
+
 TEST(mcp_tool_descriptions_start_with_period_hint) {
     json j = call(R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})");
     const std::string period_first = "Период не назван — сначала вызови ledger_overview.";
