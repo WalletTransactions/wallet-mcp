@@ -462,6 +462,8 @@ public:
         if (!has(args, "currency")) return default_currency();
         std::string raw = args["currency"].get<std::string>();
         std::string iso = trim(raw);
+        // Модели часто заполняют необязательный параметр пустой строкой.
+        if (iso.empty()) return default_currency();
         for (auto& ch : iso) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
         const auto& list = currencies().list;
         for (const auto& c : list) {
