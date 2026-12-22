@@ -224,6 +224,15 @@ TEST(tools_explicit_currency_beats_preferred) {
     CHECK(contains(e.reports.last("/api/reports/expense-structure"), "eq_currency=EUR"));
 }
 
+TEST(tools_blank_currency_is_default) {
+    Env e;
+    e.reports.set("/api/reports/currencies", with_preferred(currencies_dir(true), "EUR"));
+    e.reports.set("/api/reports/expense-structure", structure({}, "0"));
+    for (const char* blank : {"", " "}) {
+        CHECK_EQ(e.ok("spending_by_category", with(kSeptember, {{"currency", blank}}))["currency"], "EUR");
+    }
+}
+
 TEST(tools_default_currency_survives_currencies_down) {
     // Справочник валют без currency — только подсказка: при отказе
     // wallet-report инструмент считает в валюте первого кошелька.
