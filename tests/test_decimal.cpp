@@ -1,6 +1,11 @@
 #include "decimal.hpp"
 #include "test_framework.hpp"
 
+#include <cstdint>
+#include <limits>
+#include <random>
+#include <vector>
+
 namespace {
 
 decimal::Decimal d(const char* s) {
@@ -77,3 +82,41 @@ TEST(decimal_div_by_zero_and_overflow) {
     CHECK(!decimal::div(d("9999999999999999999999999999"), d("1"), 8).has_value());
     CHECK_EQ(decimal::div(d("999999999999.99"), d("0.01"), 2).value_or("null"), "99999999999999.00");
 }
+
+#ifdef __SIZEOF_INT128__
+// Запасной тип для 32-битного ARM сверяется со встроенным __int128 на x86:
+// границы и случайные числа разной длины.
+TEST(decimal_int128_matches_builtin) {
+    using decimal::Int128;
+    auto wrap = [](__int128 v) {
+        return Int128::from_parts(static_cast<std::uint64_t>(static_cast<unsigned __int128>(v) >> 64),
+                                  static_cast<std::uint64_t>(v));
+    };
+    std::mt19937_64 rng(42);
+    const __int128 max = std::numeric_limits<__int128>::max();
+    std::vector<__int128> values{0, 1, -1, 10, -10, max, -max, static_cast<__int128>(1) << 64, -(static_cast<__int128>(1) << 64)};
+    for (int i = 0; i < 400; ++i) {
+        auto raw = (static_cast<unsigned __int128>(rng()) << 64) | rng();
+        auto v = static_cast<__int128>(raw >> (1 + rng() % 127));
+        values.push_back(rng() % 2 ? v : -v);
+    }
+    int bad = 0;
+    for (__int128 a : values) {
+        for (__int128 b : values) {
+            const Int128 x = wrap(a), y = wrap(b);
+            // Сложение и умножение сверяются по модулю 2^128: у __int128 переполнение — UB.
+            const auto ua = static_cast<unsigned __int128>(a), ub = static_cast<unsigned __int128>(b);
+            bad += x + y != wrap(static_cast<__int128>(ua + ub));
+            bad += x - y != wrap(static_cast<__int128>(ua - ub));
+            bad += x * y != wrap(static_cast<__int128>(ua * ub));
+            bad += (x < y) != (a < b);
+            bad += (x == y) != (a == b);
+            if (b != 0) {
+                bad += x / y != wrap(a / b);
+                bad += x % y != wrap(a % b);
+            }
+        }
+    }
+    CHECK_EQ(bad, 0);
+}
+#endif
